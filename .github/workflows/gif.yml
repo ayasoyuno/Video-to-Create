@@ -1,0 +1,93 @@
+name: GIF to Video
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "input klasöründeki GIF adı (ornek.gif)"
+        required: true
+      src_fps:
+        description: "GIF'in yaklaşık FPS değeri"
+        default: "12"
+      model:
+        description: "Netleştirme modeli"
+        type: choice
+        default: realesr-animevideov3
+        options:
+          - realesr-animevideov3
+          - realesrgan-x4plus
+      interp:
+        description: "Ara kare çarpanı"
+        type: choice
+        default: "2"
+        options:
+          - "2"
+          - "4"
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FILE: ${{ inputs.file }}
+      SRC_FPS: ${{ inputs.src_fps }}
+      MODEL: ${{ inputs.model }}
+      INTERP: ${{ inputs.interp }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Araçları kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg unzip libvulkan1 mesa-vulkan-drivers
+          wget -q https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip -O esr.zip
+          wget -q https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-ubuntu.zip -O rife.zip
+          unzip -q esr.zip -d esr
+          unzip -q rife.zip -d rife
+          ESR=$(dirname "$(find esr -name realesrgan-ncnn-vulkan -type f | head -1)")
+          RIFE=$(dirname "$(find rife -name rife-ncnn-vulkan -type f | head -1)")
+          chmod +x "$ESR/realesrgan-ncnn-vulkan" "$RIFE/rife-ncnn-vulkan"
+          echo "ESR=$PWD/$ESR" >> $GITHUB_ENV
+          echo "RIFE=$PWD/$RIFE" >> $GITHUB_ENV
+
+      - name: Kareleri çıkar
+        run: |
+          mkdir -p frames up output
+          ffmpeg -y -i "input/$FILE" -vf "fps=$SRC_FPS" frames/%05d.png
+          echo "Kare sayısı: $(ls frames | wc -l)"
+
+      - name: Yapay zeka netleştirme (Real-ESRGAN)
+        run: |
+          SCALE=2
+          [ "$MODEL" = "realesrgan-x4plus" ] && SCALE=4
+          "$ESR/realesrgan-ncnn-vulkan" -i frames -o up \
+            -m "$ESR/models" -n "$MODEL" -s $SCALE -g -1 -f png
+
+      - name: Yapay zeka ara kare (RIFE)
+        run: |
+          cp -r up cur
+          PASSES=1
+          [ "$INTERP" = "4" ] && PASSES=2
+          for i in $(seq $PASSES); do
+            N=$(ls cur | wc -l)
+            mkdir -p nxt
+            "$RIFE/rife-ncnn-vulkan" -i cur -o nxt \
+              -m "$RIFE/rife-v4.6" -n $((N*2)) -g -1
+            rm -rf cur
+            mv nxt cur
+          done
+          echo "Son kare sayısı: $(ls cur | wc -l)"
+
+      - name: Videoyu birleştir (16:9)
+        run: |
+          OUT_FPS=$((SRC_FPS * INTERP))
+          ffmpeg -y -framerate $OUT_FPS -i cur/%08d.png -filter_complex \
+          "[0:v]split=2[a][b];\
+          [a]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=40:5,eq=brightness=-0.08[bg];\
+          [b]scale=-2:1080:flags=lanczos[fg];\
+          [bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p" \
+          -c:v libx264 -crf 17 -preset medium -movflags +faststart \
+          "output/${FILE%.*}.mp4"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: output/*.mp4
