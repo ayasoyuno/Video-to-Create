@@ -59,7 +59,7 @@ jobs:
           SCALE=2
           [ "$MODEL" = "realesrgan-x4plus" ] && SCALE=4
           "$ESR/realesrgan-ncnn-vulkan" -i frames -o up \
-            -m "$ESR/models" -n "$MODEL" -s $SCALE -g -1 -f png
+            -m "$ESR/models" -n "$MODEL" -s $SCALE -g 0 -f png
 
       - name: Yapay zeka ara kare (RIFE)
         run: |
@@ -70,7 +70,7 @@ jobs:
             N=$(ls cur | wc -l)
             mkdir -p nxt
             "$RIFE/rife-ncnn-vulkan" -i cur -o nxt \
-              -m "$RIFE/rife-v4.6" -n $((N*2)) -g -1
+              -m "$RIFE/rife-v4.6" -n $((N*2)) -g 0
             rm -rf cur
             mv nxt cur
           done
